@@ -9,7 +9,7 @@
       "version": "1.0.0",
       "author": "You",
       "supportedTypes": ["movie", "tv"],
-      "filename": "kinora.js",
+      "filename": "providers/kinora.js",
       "enabled": true,
       "formats": ["m3u8", "mp4"],
       "contentLanguage": ["en"]
