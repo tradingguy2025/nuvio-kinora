@@ -1,0 +1,11 @@
+{
+  "id": "kinora-provider",
+  "name": "Kinora",
+  "description": "Streams from kinora.lol",
+  "version": "1.0.0",
+  "author": "You",
+  "supportedTypes": ["movie", "tv"],
+  "filename": "kinora.js",
+  "enabled": true,
+  "resources": ["stream"]
+}
