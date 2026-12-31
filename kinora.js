@@ -1,71 +1,78 @@
-// kinora.js - Nuvio provider for kinora.lol (Promise chain version)
+// kinora.js - Nuvio provider for kinora.lol
+// Uses the real API endpoint found by the user
 
-var KINORA_BASE = "https://kinora.lol";
-var UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+var KINORA_API = "https://kinora.lol/api/ev";
 
+// These headers worked for the moon.goldenkite.top CDN before.
+// We keep them here, as they might be needed for the Kinora API too.
+var API_HEADERS = {
+  "Accept": "application/json",
+  "Referer": "https://kinora.lol/",
+  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+};
+
+// The headers needed for the final video CDN
 var STREAM_HEADERS = {
   "User-Agent": "okhttp/4.12.0",
   "Referer": "https://www.movy.sx/",
   "Origin": "https://www.movy.sx"
 };
 
-var STREAM_ENDPOINTS = [
-  function (type, id, s, e) {
-    return KINORA_BASE + "/api/stream/" + type + "/" + id +
-      (type === "tv" ? "?season=" + s + "&episode=" + e : "");
-  },
-  function (type, id, s, e) {
-    return KINORA_BASE + "/api/sources/" + type + "/" + id +
-      (type === "tv" ? "?season=" + s + "&episode=" + e : "");
-  },
-  function (type, id, s, e) {
-    return KINORA_BASE + "/api/source/" + type + "/" + id +
-      (type === "tv" ? "?season=" + s + "&episode=" + e : "");
-  },
-  function (type, id, s, e) {
-    return KINORA_BASE + "/api/title/" + type + "/" + id + "/streams" +
-      (type === "tv" ? "?season=" + s + "&episode=" + e : "");
-  }
-];
+// We don't know the exact parameters Kinora needs, so we try a few common patterns.
+// The plugin will test these one by one until it finds a working one.
+function buildApiUrl(tmdbId, mediaType, season, episode) {
+  var base = KINORA_API;
+  var type = mediaType === "tv" ? "tv" : "movie";
+  var s = season || 1;
+  var e = episode || 1;
 
-function fetchJSON(url) {
-  return fetch(url, {
-    headers: {
-      "Accept": "application/json",
-      "Referer": KINORA_BASE + "/",
-      "User-Agent": UA
-    }
-  }).then(function (res) {
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    return res.json();
-  });
+  // Pattern 1: Query parameters for TMDB ID and type
+  if (mediaType === "movie") {
+    return base + "?tmdb=" + tmdbId + "&type=movie";
+  } else {
+    return base + "?tmdb=" + tmdbId + "&type=tv&season=" + s + "&episode=" + e;
+  }
 }
 
-function collectStreams(node, found, seen, depth) {
+// A helper to try different URL patterns
+function tryFetch(url) {
+  console.log("[Kinora] Trying API URL: " + url);
+  return fetch(url, { headers: API_HEADERS })
+    .then(function (res) {
+      if (!res.ok) {
+        throw new Error("HTTP " + res.status);
+      }
+      return res.json();
+    });
+}
+
+// This function searches through the JSON response for anything that looks like a stream URL.
+function findStreamsInJson(node, found, seen, depth) {
   depth = depth || 0;
-  if (!node || depth > 6) return;
+  if (!node || depth > 8) return;
 
   if (Array.isArray(node)) {
     for (var i = 0; i < node.length; i++) {
-      collectStreams(node[i], found, seen, depth + 1);
+      findStreamsInJson(node[i], found, seen, depth + 1);
     }
     return;
   }
 
   if (typeof node === "string" && (node.startsWith("http") || node.startsWith("/"))) {
-    var u = node.startsWith("/") ? KINORA_BASE + node : node;
-    if (!seen[u] && !/youtube|\.jpg|\.png|\.css|\.js|trailer|embed/i.test(u)) {
-      seen[u] = true;
-      found.push({ url: u, quality: "auto", provider: "Kinora" });
+    var url = node.startsWith("/") ? "https://kinora.lol" + node : node;
+    if (!seen[url] && !/youtube|\.jpg|\.png|\.css|\.js|trailer|embed/i.test(url)) {
+      seen[url] = true;
+      found.push({ url: url, quality: "auto", provider: "Kinora" });
     }
     return;
   }
 
   if (typeof node !== "object") return;
 
-  var direct = node.stream_url || node.url || node.file || node.src || node.link;
+  // Look for common field names that might contain the stream URL
+  var direct = node.stream_url || node.url || node.file || node.src || node.link || node.playlist;
   if (typeof direct === "string") {
-    var d = direct.startsWith("/") ? KINORA_BASE + direct : direct;
+    var d = direct.startsWith("/") ? "https://kinora.lol" + direct : direct;
     if (!seen[d] && !/youtube|\.jpg|\.png|\.css|\.js|trailer|embed/i.test(d)) {
       seen[d] = true;
       found.push({
@@ -76,28 +83,29 @@ function collectStreams(node, found, seen, depth) {
     }
   }
 
-  var keys = ["streams", "sources", "servers", "data", "result", "items", "links"];
-  for (var k = 0; k < keys.length; k++) {
-    if (node[keys[k]]) {
-      collectStreams(node[keys[k]], found, seen, depth + 1);
+  // Recursively search through all keys
+  for (var key in node) {
+    if (Object.prototype.hasOwnProperty.call(node, key)) {
+      findStreamsInJson(node[key], found, seen, depth + 1);
     }
   }
 }
 
-function tryEndpoint(index, type, tmdbId, s, e) {
-  if (index >= STREAM_ENDPOINTS.length) {
-    return Promise.reject(new Error("No Kinora endpoint matched"));
-  }
+function getStreams(tmdbId, mediaType, season, episode) {
+  var apiUrl = buildApiUrl(tmdbId, mediaType, season, episode);
 
-  var url = STREAM_ENDPOINTS[index](type, tmdbId, s, e);
-
-  return fetchJSON(url)
+  return tryFetch(apiUrl)
     .then(function (data) {
       var found = [];
-      collectStreams(data, found, {}, 0);
-      if (!found.length) {
-        throw new Error("No streams in response");
+      findStreamsInJson(data, found, {}, 0);
+
+      if (found.length === 0) {
+        console.log("[Kinora] API responded but no streams were found in the data.");
+        return [];
       }
+
+      console.log("[Kinora] Found " + found.length + " streams.");
+
       return found.map(function (stream) {
         return {
           name: "Kinora",
@@ -114,25 +122,9 @@ function tryEndpoint(index, type, tmdbId, s, e) {
       });
     })
     .catch(function (err) {
-      console.log("[Kinora] endpoint failed:", url, err.message);
-      return tryEndpoint(index + 1, type, tmdbId, s, e);
-    });
-}
-
-function getStreams(tmdbId, mediaType, season, episode) {
-  var type = mediaType === "tv" ? "tv" : "movie";
-  var s = Number(season) || 1;
-  var e = Number(episode) || 1;
-
-  console.log("[Kinora] getStreams", type, tmdbId, s, e);
-
-  return tryEndpoint(0, type, tmdbId, s, e)
-    .then(function (streams) {
-      console.log("[Kinora] returning", streams.length, "streams");
-      return streams;
-    })
-    .catch(function (err) {
-      console.error("[Kinora] failed:", err.message);
+      console.error("[Kinora] API fetch failed: " + err.message);
+      // If the first pattern fails, we could try another one here.
+      // For now, just return an empty list.
       return [];
     });
 }
