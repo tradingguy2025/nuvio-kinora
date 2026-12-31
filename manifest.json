@@ -1,11 +1,18 @@
 {
-  "id": "kinora-provider",
-  "name": "Kinora",
-  "description": "Streams from kinora.lol",
+  "name": "Kinora Repo",
   "version": "1.0.0",
-  "author": "You",
-  "supportedTypes": ["movie", "tv"],
-  "filename": "kinora.js",
-  "enabled": true,
-  "resources": ["stream"]
+  "scrapers": [
+    {
+      "id": "kinora",
+      "name": "Kinora",
+      "description": "Streams from kinora.lol",
+      "version": "1.0.0",
+      "author": "You",
+      "supportedTypes": ["movie", "tv"],
+      "filename": "kinora.js",
+      "enabled": true,
+      "formats": ["m3u8", "mp4"],
+      "contentLanguage": ["en"]
+    }
+  ]
 }
